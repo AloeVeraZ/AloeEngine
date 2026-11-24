@@ -9,7 +9,7 @@
 #                        in dist/AloeEngine-<version>-macOS.dmg; touches nothing installed
 set -e
 here=${0:A:h}
-version=1.0.1
+version=1.0.2
 release=0
 [[ "$1" == release ]] && release=1
 if (( release )); then
@@ -104,6 +104,22 @@ cat <<PLIST
 PLIST
 }
 plist io.github.aloeveraz.engine.wallpaper "Aloe Engine Wallpaper" AloeEngineWallpaper true > "$helper/Contents/Info.plist"
+# The launch agent the library registers (SMAppService.agent): it runs the helper by its path
+# in this app, at login and whenever the library starts it, and again if it ever crashes.
+mkdir -p "$app/Contents/Library/LaunchAgents"
+cat > "$app/Contents/Library/LaunchAgents/io.github.aloeveraz.engine.agent.plist" <<AGENT
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+    <key>Label</key><string>io.github.aloeveraz.engine.agent</string>
+    <key>BundleProgram</key><string>Contents/Library/LoginItems/Aloe Engine Wallpaper.app/Contents/MacOS/AloeEngineWallpaper</string>
+    <key>AssociatedBundleIdentifiers</key><array><string>io.github.aloeveraz.engine</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+    <key>LimitLoadToSessionType</key><string>Aqua</string>
+    <key>ProcessType</key><string>Interactive</string>
+</dict></plist>
+AGENT
 plist io.github.aloeveraz.engine "Aloe Engine" AloeEngine false > "$app/Contents/Info.plist"
 
 codesign --force -s - "$helper" >/dev/null
@@ -169,12 +185,12 @@ fi
 # The wallpaper starts at login (unless turned off in the library's Settings). macOS ties the
 # login item to this build's signature, so it is registered afresh, and given a moment to take
 # it in before launchd starts the new one, in the background; once more if it did not take.
-job="gui/$(id -u)/io.github.aloeveraz.engine.wallpaper"
+job="gui/$(id -u)/io.github.aloeveraz.engine.agent"
 for attempt in 1 2; do
     "$app/Contents/MacOS/AloeEngine" --login || true
     sleep 3
     launchctl kickstart -k "$job" 2>/dev/null || open -g "$helper"
     sleep 3
-    launchctl list | awk '/aloeveraz.engine.wallpaper/{print $1}' | grep -q '^[0-9]' && break
+    launchctl list | awk '/aloeveraz.engine.agent/{print $1}' | grep -q '^[0-9]' && break
 done
 echo "Built; wallpaper restarted: $app"

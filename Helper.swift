@@ -273,6 +273,9 @@ final class Helper: NSObject, NSApplicationDelegate {
     private let me = ProcessInfo.processInfo.processIdentifier
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // Started at login with Open at login turned off: nothing to do until the library is
+        // opened (which starts it again).
+        if !Prefs.loginOn && !Prefs.openedThisSession { exit(0) }
         NSApp.setActivationPolicy(.accessory)
 
         let ws = NSWorkspace.shared.notificationCenter

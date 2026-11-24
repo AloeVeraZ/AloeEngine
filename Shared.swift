@@ -6,6 +6,8 @@ import Cocoa
 enum IDs {
     static let app = "io.github.aloeveraz.engine"
     static let helper = "io.github.aloeveraz.engine.wallpaper"
+    /// The launch agent that runs the helper (Contents/Library/LaunchAgents/<agent>.plist).
+    static let agent = "io.github.aloeveraz.engine.agent"
     /// The library tells the helper its settings changed.
     static let changed = Notification.Name("io.github.aloeveraz.engine.changed")
     /// The library asks the helper how it is; the helper answers with `state`.
@@ -29,7 +31,7 @@ struct Prefs {
         let d = Bundle.main.bundleIdentifier == IDs.app ? UserDefaults.standard : UserDefaults(suiteName: IDs.app)!
         d.register(defaults: [
             "running": true, "selected": "aloe-eye", "sleepSeconds": 20.0, "wakeOnClick": true,
-            "followPointer": true, "performance": "adaptive",
+            "followPointer": true, "performance": "adaptive", "loginOn": true,
             "onBattery": Action.keep.rawValue,
         ])
         return d
@@ -41,6 +43,16 @@ struct Prefs {
     static var followPointer: Bool { store.bool(forKey: "followPointer") }
     /// "adaptive" (full on the desktop, less as other apps want more), "full" or "lowest".
     static var performance: String { store.string(forKey: "performance") ?? "adaptive" }
+    /// Whether the wallpaper starts when you log in. The wallpaper is always a login item (macOS
+    /// kills a helper it started any other way once the library quits), so with this off it is
+    /// the wallpaper that stops itself at a login you have not opened the library in.
+    static var loginOn: Bool { store.bool(forKey: "loginOn") }
+    /// This login: the login window's process, which is new each time you log in.
+    static var loginSession: String {
+        "\(NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.loginwindow").first?.processIdentifier ?? 0)"
+    }
+    /// The library was opened in this login, so the wallpaper runs whatever loginOn says.
+    static var openedThisSession: Bool { store.string(forKey: "openedInSession") == loginSession }
     static func action(_ key: String) -> Action { Action(rawValue: store.string(forKey: key) ?? "") ?? .keep }
 }
 

@@ -29,7 +29,7 @@ Needs macOS 14 or later. Runs on Apple Silicon and Intel.
 ## How it works
 
 - Opening **Aloe Engine** shows the library. Double-click a wallpaper (or click **Apply**) to put it on your desktop.
-- The wallpaper runs on its own in the background and starts at login. Closing the library doesn't stop it, and nothing appears in your menu bar or Dock.
+- The wallpaper is just your wallpaper: it runs on its own, behind everything, and starts at login. Quit or close the library and it stays, animated, with nothing in your menu bar or Dock. If it ever crashes, macOS starts it again.
 - It only draws the parts of the desktop you can see. When windows cover all of it, or the Mac is locked, it stops.
 - **Settings** has the battery rule, the effects level and Open at login.
 
@@ -41,7 +41,13 @@ It also takes looping videos and Metal shaders you write yourself. [WALLPAPERS.m
 
 ## Uninstall
 
-Turn off **Open at login** in Settings, log out and back in, then move Aloe Engine to the Trash. Your added wallpapers are in `~/Library/Application Support/Aloe Engine`.
+Run this in Terminal to stop the wallpaper and remove it from login, then move Aloe Engine to the Trash:
+
+```bash
+"/Applications/Aloe Engine.app/Contents/MacOS/AloeEngine" --no-login
+```
+
+Your added wallpapers are in `~/Library/Application Support/Aloe Engine`.
 
 ## Build from source
 

@@ -110,7 +110,24 @@ final class Model: ObservableObject {
 
     static var helperURL: URL { Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LoginItems/Aloe Engine Wallpaper.app") }
 
-    func startHelper() {
+    /// The wallpaper is started by launchd, as the login item (LoginItem.ensure), so it carries
+    /// on when the library quits. Right after an update the first registration can fail (macOS
+    /// still has the old build's signature to hand), so if the wallpaper has not started within
+    /// two seconds it is registered again. Only with login turned off is it opened from here.
+    func startHelper(tries: Int = 3) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            if !NSRunningApplication.runningApplications(withBundleIdentifier: IDs.helper).isEmpty {
+                DistributedNotificationCenter.default().postNotificationName(IDs.ping, object: nil, userInfo: nil, deliverImmediately: true)
+            } else if tries > 0 {
+                LoginItem.register()
+                self.startHelper(tries: tries - 1)
+            } else {
+                self.openHelperIfNeeded()
+            }
+        }
+    }
+
+    private func openHelperIfNeeded() {
         if NSRunningApplication.runningApplications(withBundleIdentifier: IDs.helper).isEmpty {
             let config = NSWorkspace.OpenConfiguration()
             config.activates = false
@@ -122,6 +139,48 @@ final class Model: ObservableObject {
         } else {
             DistributedNotificationCenter.default().postNotificationName(IDs.ping, object: nil, userInfo: nil, deliverImmediately: true)
         }
+    }
+}
+
+/// The wallpaper's launch agent (Contents/Library/LaunchAgents/io.github.aloeveraz.engine.agent.plist).
+/// The wallpaper always runs under it, started by launchd, so it is on the desktop whatever
+/// happens to the library: macOS kills a helper inside an app that was started any other way
+/// once the app quits. It names the helper by its path inside this copy of the app, so other
+/// copies (in Downloads, the Trash, a disk image) never stand in for it, and launchd starts it
+/// again if it ever crashes. (Open at login only decides whether it carries on at a login:
+/// Prefs.loginOn.) macOS ties the agent to the exact build that registered it, so whenever this
+/// build is not the one registered, it is registered afresh.
+enum LoginItem {
+    static var service: SMAppService { .agent(plistName: IDs.agent + ".plist") }
+
+    /// Where this copy is and which build it is.
+    static var build: String {
+        let helper = Model.helperURL.appendingPathComponent("Contents/MacOS/AloeEngineWallpaper")
+        let made = (try? helper.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate?.timeIntervalSince1970 ?? 0
+        let version = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? ""
+        return "\(Bundle.main.bundlePath)|\(version)|\(Int(made))"
+    }
+
+    static func ensure() {
+        // 1.0.1 and before ran it as a login item found by its bundle ID: gone.
+        let old = SMAppService.loginItem(identifier: IDs.helper)
+        if old.status != .notRegistered { try? old.unregister() }
+        if service.status != .enabled || Prefs.store.string(forKey: "registeredBuild") != build { register() }
+    }
+
+    /// Afresh: any record for another build is dropped first. Registering also starts it.
+    @discardableResult
+    static func register() -> Error? {
+        try? service.unregister()
+        do { try service.register() } catch { return error }
+        if service.status == .enabled { Prefs.store.set(build, forKey: "registeredBuild") }
+        return nil
+    }
+
+    /// Gone altogether (`--no-login`, before deleting the app).
+    static func unregister() throws {
+        try service.unregister()
+        Prefs.store.removeObject(forKey: "registeredBuild")
     }
 }
 
@@ -216,7 +275,7 @@ struct LibraryView: View {
     @ObservedObject var model = Model.shared
     @State private var picked = Prefs.selected
     @State private var tab = 0
-    @State private var loginOn = SMAppService.loginItem(identifier: IDs.helper).status == .enabled
+    @State private var loginOn = Prefs.loginOn
     @State private var loginError: String?
     @State private var dropping = false
 
@@ -315,13 +374,10 @@ struct LibraryView: View {
         Form {
             Section("General") {
                 Toggle("Open at login", isOn: Binding(get: { loginOn }, set: { on in
-                    let service = SMAppService.loginItem(identifier: IDs.helper)
-                    do {
-                        if on { try service.register() } else { try service.unregister() }
-                        UserDefaults.standard.set(true, forKey: "loginChosen")
-                        loginError = nil
-                    } catch { loginError = error.localizedDescription }
-                    loginOn = service.status == .enabled
+                    Prefs.store.set(on, forKey: "loginOn")
+                    loginOn = on
+                    loginError = nil
+                    if on, let error = LoginItem.register() { loginError = error.localizedDescription }
                 }))
                 if let loginError { Text(loginError).font(.caption).foregroundStyle(.red) }
                 Text("Only the wallpaper starts at login, as a background helper with nothing on screen but the desktop. This window opens when you want it.")
@@ -526,10 +582,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // inside is cleared too; otherwise macOS would ask about that again when it starts.
         Installer.clearQuarantine()
         // The wallpaper starts at login unless you have turned that off (Settings > General).
-        let login = SMAppService.loginItem(identifier: IDs.helper)
-        if !UserDefaults.standard.bool(forKey: "loginChosen"), login.status != .enabled {
-            try? login.register()
-        }
+        // Opened in this login: the wallpaper runs now, even with Open at login turned off.
+        Prefs.store.set(Prefs.loginSession, forKey: "openedInSession")
+        LoginItem.ensure()
         Model.shared.startHelper()
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in Model.shared.reload() }
         // Your shader saved in an editor shows here (and on the desktop) within a second.
@@ -555,11 +610,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // `--login` (build.sh): set the wallpaper to start at login, and nothing else, with no
         // window and nothing in the Dock.
         if CommandLine.arguments.contains("--login") {
-            let login = SMAppService.loginItem(identifier: IDs.helper)
             // Registered afresh: macOS ties it to the build's signature, which a rebuild changes.
-            if login.status == .enabled { try? login.unregister() }
-            try? login.register()
+            LoginItem.register()
+            Prefs.store.set(true, forKey: "loginOn")
+            let login = LoginItem.service
             print(login.status == .enabled ? "Opens at login." : "Could not set it to open at login (status \(login.status.rawValue)).")
+            exit(0)
+        }
+        // `--no-login`: the wallpaper stops and is no longer a login item at all (before
+        // deleting the app).
+        if CommandLine.arguments.contains("--no-login") {
+            try? LoginItem.unregister()
+            Prefs.store.set(false, forKey: "loginOn")
+            print("No longer opens at login.")
             exit(0)
         }
         // `--add <file or folder>...`: adds wallpapers of your own from the command line.
