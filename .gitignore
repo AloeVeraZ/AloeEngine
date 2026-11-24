@@ -1,3 +1,5 @@
 # The eye recording the icon and preview were made from: 450 MB, kept here only.
 art/eye.mov
 .DS_Store
+# Release builds (./build.sh release).
+dist/

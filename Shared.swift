@@ -84,7 +84,10 @@ struct Wallpaper: Identifiable, Decodable, Hashable {
         if let image = NSImage(contentsOf: folder.appendingPathComponent("preview.png")) { return image }
         return kind == .image ? NSImage(contentsOf: fileURL) : nil
     }
-    var kindLabel: String { ["native": "Built in", "image": "Picture", "video": "Video", "shader": "Shader"][kind.rawValue]! }
+    var kindLabel: String {
+        if kind == .image, (file as NSString).pathExtension.lowercased() == "gif" { return "GIF" }
+        return ["native": "Built in", "image": "Picture", "video": "Video", "shader": "Shader"][kind.rawValue]!
+    }
 
     /// Changes whenever its files do, so the helper knows to load it afresh.
     var signature: String {
@@ -156,7 +159,7 @@ struct Wallpaper: Identifiable, Decodable, Hashable {
         case unsupported(String), noWallpaperJSON
         var errorDescription: String? {
             switch self {
-            case .unsupported(let name): return "\(name) isn't a picture, a video (mp4, mov, m4v) or a Metal shader (.metal)."
+            case .unsupported(let name): return "\(name) isn't a GIF, a picture, a video (mp4, mov, m4v) or a Metal shader (.metal)."
             case .noWallpaperJSON: return "That folder has no wallpaper.json in it, or it doesn't name a file the folder has."
             }
         }
@@ -198,7 +201,7 @@ struct Wallpaper: Identifiable, Decodable, Hashable {
         do {
             try fm.copyItem(at: source, to: folder.appendingPathComponent(file))
             try writeJSON(to: folder, title: title, type: kind, file: file,
-                          description: ["image": "A picture.", "video": "A looping video, without sound.", "shader": "A Metal shader."][kind.rawValue]!)
+                          description: source.pathExtension.lowercased() == "gif" ? "An animated GIF." : ["image": "A picture.", "video": "A looping video, without sound.", "shader": "A Metal shader."][kind.rawValue]!)
         } catch { try? fm.removeItem(at: folder); throw error }
         return load(folder, user: true)!
     }

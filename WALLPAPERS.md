@@ -1,10 +1,11 @@
 # Making your own wallpapers
 
-Aloe Engine can show three kinds of wallpaper besides the built-in eye:
+Aloe Engine can show four kinds of wallpaper besides the built-in eye:
 
 | Kind | Files | Cost |
 | --- | --- | --- |
-| **Picture** | png, jpg, heic, tiff, gif, bmp, webp | Nothing once shown |
+| **GIF** | an animated gif | Next to nothing: macOS's own animation plays it, on a loop |
+| **Picture** | png, jpg, heic, tiff, bmp, webp | Nothing once shown |
 | **Video** | mp4, mov, m4v (H.264 or HEVC) | Low: the Mac's video decoder plays it, muted, on a loop |
 | **Shader** | a `.metal` file | Depends on your shader; drawn at 60 fps |
 
@@ -60,10 +61,10 @@ You can make a folder by hand too, then drop it on the library or copy it into t
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `file` | yes | The picture, video or `.metal` file, in the same folder. |
-| `type` | no | `image`, `video` or `shader`. Left out, it's worked out from the file's extension. |
+| `type` | no | `image` (pictures and GIFs), `video` or `shader`. Left out, it's worked out from the file's extension. |
 | `title` | no | The name on the tile. Defaults to the folder's name. |
 | `author`, `description` | no | Shown in the sidebar. |
-| `fit` | no | For pictures and videos. `fill` (default) covers the screen and crops the edges. `fit` shows all of it, with black bars. `stretch` fills the screen without keeping its shape. |
+| `fit` | no | For pictures, GIFs and videos. `fill` (default) covers the screen and crops the edges. `fit` shows all of it, with black bars. `stretch` fills the screen without keeping its shape. |
 
 `preview.png` is optional. A picture uses itself as its preview. Videos and shaders show a black tile without one, and the sidebar plays them live either way.
 

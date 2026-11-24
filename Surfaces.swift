@@ -59,29 +59,85 @@ private func gravity(_ fit: Wallpaper.Fit) -> CALayerContentsGravity {
     switch fit { case .fill: return .resizeAspectFill; case .fit: return .resizeAspect; case .stretch: return .resize }
 }
 
-// MARK: - A picture
+// MARK: - A picture or a GIF
 
-/// Drawn once; costs nothing after that.
+/// A still picture is drawn once and costs nothing after that. An animated GIF is played by
+/// Core Animation (a keyframe animation of the layer's contents, run by the window server), so
+/// it costs the wallpaper next to nothing either; paused, its layer's clock stops.
 final class ImageSurface: NSView, Surface {
     var quality = EyeQuality.levels[EyeQuality.full]
     var visibleRects: [CGRect]?
-    var offScreen = false
+    var offScreen = false { didSet { update() } }
     let gpuTotalMs = 0.0, lateFrames = 0
+    private var paused = false
+    private var animated = false
 
     init(_ paper: Wallpaper, frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.black.cgColor
-        layer?.contentsGravity = gravity(paper.fit)
-        layer?.masksToBounds = true
-        if let image = NSImage(contentsOf: paper.fileURL) {
-            var rect = CGRect(origin: .zero, size: image.size)
-            layer?.contents = image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+        guard let layer else { return }
+        layer.backgroundColor = NSColor.black.cgColor
+        layer.contentsGravity = gravity(paper.fit)
+        layer.masksToBounds = true
+        guard let source = CGImageSourceCreateWithURL(paper.fileURL as CFURL, nil) else { return }
+        // No bigger than the largest screen's pixels: a huge GIF would otherwise keep every
+        // frame at full size in memory.
+        let most = NSScreen.screens.map { max($0.frame.width, $0.frame.height) * $0.backingScaleFactor }.max() ?? 3840
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceShouldCacheImmediately: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: most]
+        let count = CGImageSourceGetCount(source)
+        var frames: [CGImage] = [], delays: [Double] = []
+        for i in 0..<count {
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, i, options as CFDictionary) else { continue }
+            frames.append(image)
+            delays.append(ImageSurface.delay(source, i))
         }
+        layer.contents = frames.first
+        guard frames.count > 1 else { return }
+        animated = true
+        let total = delays.reduce(0, +)
+        var at = 0.0
+        let times = delays.map { d -> NSNumber in defer { at += d }; return NSNumber(value: at / total) }
+        let play = CAKeyframeAnimation(keyPath: "contents")
+        play.values = frames
+        play.keyTimes = times
+        play.calculationMode = .discrete
+        play.duration = total
+        play.repeatCount = .infinity
+        play.isRemovedOnCompletion = false
+        layer.add(play, forKey: "gif")
     }
     required init?(coder: NSCoder) { fatalError() }
-    func setPaused(_ on: Bool) {}
-    func freeze() {}
+
+    /// How long a GIF frame stays up. Browsers treat anything under 20 ms as 100 ms; so does this.
+    private static func delay(_ source: CGImageSource, _ i: Int) -> Double {
+        let props = CGImageSourceCopyPropertiesAtIndex(source, i, nil) as? [CFString: Any]
+        let gif = props?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+        let d = (gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double) ?? (gif?[kCGImagePropertyGIFDelayTime] as? Double) ?? 0.1
+        return d < 0.02 ? 0.1 : d
+    }
+
+    /// Stops or restarts the GIF's clock where it is.
+    private func update() {
+        guard animated, let layer else { return }
+        let stop = paused || offScreen
+        if stop, layer.speed != 0 {
+            let t = layer.convertTime(CACurrentMediaTime(), from: nil)
+            layer.speed = 0
+            layer.timeOffset = t
+        } else if !stop, layer.speed == 0 {
+            let t = layer.timeOffset
+            layer.speed = 1
+            layer.timeOffset = 0
+            layer.beginTime = 0
+            layer.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) - t
+        }
+    }
+
+    func setPaused(_ on: Bool) { paused = on; update() }
+    func freeze() { setPaused(true) }
     func resetPacing() {}
     func press(x: Double, y: Double) {}
     func pointer(x: Double, y: Double) {}

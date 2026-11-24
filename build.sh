@@ -3,9 +3,20 @@
 # helper inside it (Helper.swift, Contents/Library/LoginItems), both drawing the eye natively
 # (Eye.swift, EyeShaders.swift: Metal, no web page), then restarts the wallpaper in the
 # background. It never opens the library or brings anything to the front.
+#
+#   ./build.sh           build, install to ~/Applications and restart the wallpaper
+#   ./build.sh release   build a universal (Apple Silicon + Intel) app into dist/ and wrap it
+#                        in dist/AloeEngine-<version>-macOS.dmg; touches nothing installed
 set -e
 here=${0:A:h}
-app="$HOME/Applications/Aloe Engine.app"
+version=1.0.0
+release=0
+[[ "$1" == release ]] && release=1
+if (( release )); then
+    app="$here/dist/Aloe Engine.app"
+else
+    app="$HOME/Applications/Aloe Engine.app"
+fi
 helper="$app/Contents/Library/LoginItems/Aloe Engine Wallpaper.app"
 paper="$app/Contents/Resources/Wallpapers/aloe-eye"
 work=$(mktemp -d)
@@ -13,17 +24,32 @@ work=$(mktemp -d)
 # Only the wallpaper is restarted; the library, if you have it open, is left alone (it picks
 # up the new build next time you open it).
 # Started at login it runs under launchd, under its bundle's name: stopped by its path.
-pkill -f "Aloe Engine Wallpaper.app/Contents/MacOS/" 2>/dev/null || true
-# The bundle is replaced, so an open library is asked to quit (politely, without coming forward).
-pgrep -x AloeEngine >/dev/null && osascript -e 'tell application id "io.github.aloeveraz.engine" to quit' 2>/dev/null || true
+if (( ! release )); then
+    pkill -f "Aloe Engine Wallpaper.app/Contents/MacOS/" 2>/dev/null || true
+    # The bundle is replaced, so an open library is asked to quit (politely, without coming forward).
+    pgrep -x AloeEngine >/dev/null && osascript -e 'tell application id "io.github.aloeveraz.engine" to quit' 2>/dev/null || true
+fi
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$helper/Contents/MacOS" "$paper"
 
+# For a release, each is built for both kinds of Mac and joined into one binary.
+compile() { # output, then swiftc's other arguments
+    local out=$1; shift
+    if (( release )); then
+        for arch in arm64 x86_64; do
+            xcrun swiftc -O -parse-as-library -target $arch-apple-macos14 -o "$work/$arch" "$@"
+        done
+        lipo -create "$work/arm64" "$work/x86_64" -output "$out"
+    else
+        xcrun swiftc -O -parse-as-library -o "$out" "$@"
+    fi
+}
+
 # The helper links nothing it does not use: no SwiftUI, no WebKit. Both optimised for size.
-xcrun swiftc -O -parse-as-library -o "$helper/Contents/MacOS/AloeEngineWallpaper" \
+compile "$helper/Contents/MacOS/AloeEngineWallpaper" \
     "$here/Shared.swift" "$here/EyeShaders.swift" "$here/Eye.swift" "$here/Surfaces.swift" "$here/Helper.swift" \
     -framework Cocoa -framework Metal -framework AVFoundation -framework QuartzCore -framework CoreText -framework IOKit
-xcrun swiftc -O -parse-as-library -o "$app/Contents/MacOS/AloeEngine" \
+compile "$app/Contents/MacOS/AloeEngine" \
     "$here/Shared.swift" "$here/EyeShaders.swift" "$here/Eye.swift" "$here/Surfaces.swift" "$here/AloeEngine.swift" \
     -framework Cocoa -framework SwiftUI -framework AVFoundation -framework UniformTypeIdentifiers -framework Metal -framework QuartzCore -framework CoreText -framework ServiceManagement
 
@@ -66,8 +92,8 @@ cat <<PLIST
     <key>CFBundleExecutable</key><string>$3</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>2.0</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleShortVersionString</key><string>$version</string>
+    <key>CFBundleVersion</key><string>$version</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.entertainment</string>
     <key>NSHighResolutionCapable</key><true/>
@@ -83,6 +109,19 @@ plist io.github.aloeveraz.engine "Aloe Engine" AloeEngine false > "$app/Contents
 codesign --force -s - "$helper" >/dev/null
 codesign --force -s - "$app" >/dev/null
 rm -rf "$work"
+
+if (( release )); then
+    # The disk image: the app beside a shortcut to Applications, to drag it onto.
+    dmg="$here/dist/AloeEngine-$version-macOS.dmg"
+    stage=$(mktemp -d)
+    cp -R "$app" "$stage/"
+    ln -s /Applications "$stage/Applications"
+    rm -f "$dmg"
+    hdiutil create -quiet -volname "Aloe Engine" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+    rm -rf "$stage"
+    echo "Built $dmg"
+    exit 0
+fi
 # The wallpaper starts at login (unless turned off in the library's Settings). macOS ties the
 # login item to this build's signature, so it is registered afresh, and given a moment to take
 # it in before launchd starts the new one, in the background; once more if it did not take.

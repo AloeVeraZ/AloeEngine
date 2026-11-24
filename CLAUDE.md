@@ -2,7 +2,7 @@
 
 A local-only macOS live wallpaper in the style of Wallpaper Engine, with one wallpaper, "Aloe Eye". It is a native Swift + Metal port of the High FX eye from the user's site aloeveraz.github.io (`~/Github/AloeVeraZ.github.io`: `ego.js` and parts of `portfolio.js`).
 
-- Keep it local: there is no git remote and nothing is committed. Don't add a remote or push.
+- Published at github.com/AloeVeraZ/AloeEngine (public, `main` only, pushed as the user, with no Claude co-author trailers). Releases follow the Torque pattern: "Aloe Engine V1 (v1.0.0)", tag `v1.0.0`, one asset `AloeEngine-<version>-macOS.dmg` from `./build.sh release` (universal, ad-hoc signed, not notarized). The version is `version=` in build.sh.
 - **Never change the site.** The app is self-contained and does not read the site at runtime. Read the site only as a reference when porting.
 
 ## Layout
@@ -10,7 +10,7 @@ A local-only macOS live wallpaper in the style of Wallpaper Engine, with one wal
 Swift files compiled straight with `swiftc` (no Xcode project, no SwiftPM):
 
 - `Shared.swift`: used by both apps. `IDs` (bundle IDs, DistributedNotification names), `Action` (keep / pause / stop=freeze), `Prefs` (the shared `io.github.aloeveraz.engine` defaults domain: running, selected, sleepSeconds, wakeOnClick, followPointer, performance = adaptive|full|lowest, onBattery), `Wallpaper` (reads `wallpaper.json` folders from the bundle's `Contents/Resources/Wallpapers` and the user's `~/Library/Application Support/Aloe Engine/Wallpapers`; kinds native|image|video|shader; `add()` copies a file or folder in, `newShader()` makes the starter).
-- `AloeEngine.swift`: the **library** app (SwiftUI). Library grid, Settings tab (open at login, battery rule, effects mode), sidebar with a `LivePreview` (an `EyeView` at level 1 that re-rouses itself) and properties. It starts the helper and sets the login item. Closing the window quits it. `AloeEngine --login` re-registers the login item and exits (used by build.sh).
+- `AloeEngine.swift`: the **library** app (SwiftUI). `Installer` offers to move the app to /Applications when it is opened from anywhere else (the DMG, Downloads, App Translocation). Library grid, Settings tab (open at login, battery rule, effects mode), sidebar with a `LivePreview` (an `EyeView` at level 1 that re-rouses itself) and properties. It starts the helper and sets the login item. Closing the window quits it. `AloeEngine --login` re-registers the login item and exits (used by build.sh).
 - `Helper.swift`: the **wallpaper helper**, `Aloe Engine Wallpaper.app` (AppKit + Metal only: no SwiftUI, no WebKit, `LSUIElement`, accessory policy, no Dock or menu bar icon).
   - `Load`: other apps' CPU (host_statistics) and GPU (IOAccelerator "Device Utilization %"), less 2× (CPU) / 2.5× (GPU) the wallpaper's own, because the window server composites its frames. Also thermal state and Low Power Mode.
   - `Governor`: picks one of the 5 `EyeQuality.levels`. All are 60 fps and differ only in scale and detail. It has an 8% ceiling on its own CPU and GPU, learns each level's cost per visible screen, drops after 2 s over the ceiling, and otherwise changes at most every 10 s. Battery caps it at 2, Low Power at 1, thermal serious at 1, critical at 0.

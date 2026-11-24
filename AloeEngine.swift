@@ -434,12 +434,84 @@ enum ShaderCheck {
     }
 }
 
+// MARK: - Installing
+
+/// Like most Mac apps downloaded from the web: opened from anywhere but an Applications
+/// folder (the disk image, Downloads, or the read-only copy macOS runs a downloaded app from),
+/// it asks to move itself to /Applications, then opens from there.
+enum Installer {
+    static var installed: Bool {
+        let path = Bundle.main.bundlePath
+        return path.hasPrefix("/Applications/") || path.hasPrefix(NSHomeDirectory() + "/Applications/")
+    }
+
+    /// True if it moved and the new copy is starting (this one then quits).
+    static func offerToMove() -> Bool {
+        guard !installed else { return false }
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Move Aloe Engine to your Applications folder?"
+        alert.informativeText = "It needs to be in Applications to run the wallpaper and start at login."
+        alert.addButton(withTitle: "Move to Applications")
+        alert.addButton(withTitle: "Not Now")
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+        do {
+            let to = try move()
+            let config = NSWorkspace.OpenConfiguration()
+            config.createsNewApplicationInstance = true
+            NSWorkspace.shared.openApplication(at: to, configuration: config) { _, _ in
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+            return true
+        } catch {
+            let failed = NSAlert()
+            failed.messageText = "Couldn't move Aloe Engine"
+            failed.informativeText = "\(error.localizedDescription)\n\nDrag Aloe Engine into your Applications folder in the Finder instead."
+            failed.runModal()
+            return false
+        }
+    }
+
+    private static func move() throws -> URL {
+        let fm = FileManager.default
+        let from = Bundle.main.bundleURL
+        // An older copy's wallpaper is stopped before that copy is replaced.
+        for helper in NSRunningApplication.runningApplications(withBundleIdentifier: IDs.helper) { helper.forceTerminate() }
+        var lastError: Error?
+        for folder in [URL(fileURLWithPath: "/Applications"), URL(fileURLWithPath: NSHomeDirectory() + "/Applications")] {
+            let to = folder.appendingPathComponent("Aloe Engine.app")
+            do {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+                if fm.fileExists(atPath: to.path) { try fm.trashItem(at: to, resultingItemURL: nil) }
+                try fm.copyItem(at: from, to: to)
+                // You opened it, so macOS needn't ask about the copy again.
+                let clear = Process()
+                clear.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+                clear.arguments = ["-dr", "com.apple.quarantine", to.path]
+                try? clear.run()
+                clear.waitUntilExit()
+                // The download is put in the Trash, unless it is on the (read-only) disk image
+                // or is macOS's own read-only copy of it.
+                let path = from.path
+                if !path.hasPrefix("/Volumes/"), !path.contains("/AppTranslocation/") {
+                    try? fm.trashItem(at: from, resultingItemURL: nil)
+                }
+                return to
+            } catch { lastError = error }
+        }
+        throw lastError ?? CocoaError(.fileWriteUnknown)
+    }
+}
+
 // MARK: - App
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     var window: NSWindow!
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        // Opened from the disk image or Downloads: it offers to move itself to Applications
+        // first, and starts again from there.
+        if Installer.offerToMove() { return }
         // The wallpaper starts at login unless you have turned that off (Settings > General).
         let login = SMAppService.loginItem(identifier: IDs.helper)
         if !UserDefaults.standard.bool(forKey: "loginChosen"), login.status != .enabled {
