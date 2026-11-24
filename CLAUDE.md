@@ -30,7 +30,7 @@ Swift files compiled straight with `swiftc` (no Xcode project, no SwiftPM):
 - `art/`: `eye.mov` (recording, ~450 MB), `preview.png`, `icon-1024.png`, `MakeArt.swift` (makes preview and icon from a frame of the recording; only run if the icon is missing).
 
 ### Eye behaviour (EyeModel)
-Asleep as a thin line that strains and slams → click rouses it (ripple, lids lift, 2 s) → built from the bones (5 s) → swirl into the iris (600 ms) → wakes (pop, frenzy of darts) → looks about, blinks. A single click on the open eye gives a small ripple, a shock and a glance at the click. A double click on the eye makes it follow the pointer for 5–8 s. A sleep timer (`sleepSeconds`, default 20 s) starts at waking and is reset by clicks. It keeps running while the wallpaper is held still. If it ran out meanwhile, the eye shuts in front of you on return (`catchUp`).
+Asleep as a thin line that strains and slams → click rouses it (ripple, lids lift, 2 s) → built from the bones (5 s) → swirl into the iris (600 ms) → wakes (pop, frenzy of darts) → looks about, blinks. A single click on the open eye gives a small ripple, a shock and a glance at the click. A double click on the eye makes it follow the pointer until another app (anything but Finder) comes forward or the Mac locks; the sleep timer is held off while it follows and restarts when it stops. A sleep timer (`sleepSeconds`, default 20 s) starts at waking and is reset by clicks. It keeps running while the wallpaper is held still. If it ran out meanwhile, the eye shuts in front of you on return (`catchUp`).
 
 ## Build and install
 

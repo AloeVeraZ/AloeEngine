@@ -282,13 +282,21 @@ final class Helper: NSObject, NSApplicationDelegate {
                      NSWorkspace.didUnhideApplicationNotification] {
             ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in self?.evaluateSoon() }
         }
+        // A double-clicked eye follows the pointer until you go to another app: any app
+        // but the Finder (which is what a click on the desktop brings forward).
+        ws.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if app?.bundleIdentifier != "com.apple.finder" { self?.stopFollowing() }
+        }
         // Locked, or the displays asleep: nothing to draw for.
         ws.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
             self?.locked = true
+            self?.stopFollowing()
             self?.evaluate()
         }
         ws.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             self?.locked = true
+            self?.stopFollowing()
             self?.evaluate()
         }
         ws.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -298,6 +306,7 @@ final class Helper: NSObject, NSApplicationDelegate {
         let dist0 = DistributedNotificationCenter.default()
         dist0.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
             self?.locked = true
+            self?.stopFollowing()
             self?.evaluate()
         }
         dist0.addObserver(forName: Notification.Name("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
@@ -488,6 +497,8 @@ final class Helper: NSObject, NSApplicationDelegate {
         walls = [:]
         evaluate()
     }
+
+    private func stopFollowing() { walls.values.forEach { $0.view.stopFollowing() } }
 
     private func setState(_ text: String) {
         guard text != stateText else { return }

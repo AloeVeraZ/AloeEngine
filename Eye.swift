@@ -299,7 +299,6 @@ final class Effects {
 
 final class EyeModel {
     // ego.js's measures.
-    static let FOLLOW_MIN_MS = 5000.0, FOLLOW_MAX_MS = 8000.0
     static let DOUBLE_PRESS_MS = 450.0, SETTLE_MS = 900.0
     static let BIRTH_S = 5.0, GATHER_MS = 600.0, FRENZY_S = 0.5
     static let MOST_YAW = 0.72, MOST_PITCH = 0.3
@@ -405,8 +404,8 @@ final class EyeModel {
         let ex = x / cell - cx, ey = y / cell - cy
         let onEye = pow(ex / A, 2) + pow(ey / (ey < 0 ? upper : lower), 2) <= 1
         if onEye && now - lastPress < EyeModel.DOUBLE_PRESS_MS {
-            // Pressed twice: it follows the pointer for a while.
-            followUntil = now + EyeModel.FOLLOW_MIN_MS + rnd() * (EyeModel.FOLLOW_MAX_MS - EyeModel.FOLLOW_MIN_MS)
+            // Pressed twice: it follows the pointer until you go to another app (stopFollowing).
+            followUntil = .infinity
             shockAt = clock
             lastPress = -1e9
             return
@@ -423,6 +422,18 @@ final class EyeModel {
             wantPitch = EyeModel.turnFor((y / cell - cy) / ball, EyeModel.MOST_PITCH)
             nextLook = clock + 1.1
         }
+    }
+
+    /// Following the pointer (after a double-click on it), with no end of its own.
+    var following: Bool { followUntil > nowMs() }
+
+    /// Another app came forward: it stops following and goes back to looking about, and its
+    /// sleep timer starts afresh from now.
+    func stopFollowing() {
+        guard following else { return }
+        followUntil = 0
+        nextLook = clock + 0.6
+        if !asleep, lullAt < 0 { lullDue = nowMs() + sleepMs }
     }
 
     /// Nobody has clicked for a while: its lids droop and it falls asleep.
@@ -458,6 +469,8 @@ final class EyeModel {
     func update(dt: Double) {
         clock += dt
         let t = clock, now = nowMs()
+        // While it follows you it stays awake.
+        if now < followUntil { lullDue = max(lullDue, now + sleepMs) }
         if now >= lullDue {
             if lull() { lullDue = .infinity } else if asleep { lullDue = .infinity } else { lullDue = now + 1000 }
         }

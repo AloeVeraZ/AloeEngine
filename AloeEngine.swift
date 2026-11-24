@@ -399,7 +399,7 @@ struct LibraryView: View {
         }
         Toggle("Wakes when the desktop is clicked", isOn: $model.wakeOnClick)
         Toggle("Sees the pointer", isOn: $model.followPointer)
-        Text("Click the open eye and it starts and looks at you. Double-click it and it follows the pointer for five to eight seconds.")
+        Text("Click the open eye and it starts and looks at you. Double-click it and it follows the pointer until you switch to another app.")
             .font(.caption).foregroundStyle(.secondary)
     }
 }

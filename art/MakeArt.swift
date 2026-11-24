@@ -1,10 +1,13 @@
-// Makes the wallpaper's preview and the app icon from one frame of the eye's recording.
-//   MakeArt <eye.mov> <seconds> <outdir>
+// Makes the wallpaper's preview and the app icon from frames of the eye's recording.
+//   MakeArt <eye.mov> <preview seconds> <outdir> [icon seconds]
+// The icon's frame should have the eye looking straight ahead: it is centred on the pupil.
 import AVFoundation; import AppKit
 let a = CommandLine.arguments
 let g = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: a[1])))
 g.requestedTimeToleranceBefore = .zero; g.requestedTimeToleranceAfter = .zero
-let frame = try! g.copyCGImage(at: CMTime(seconds: Double(a[2])!, preferredTimescale: 600), actualTime: nil)
+func frameAt(_ seconds: Double) -> CGImage { try! g.copyCGImage(at: CMTime(seconds: seconds, preferredTimescale: 600), actualTime: nil) }
+let frame = frameAt(Double(a[2])!)
+let iconFrame = a.count > 4 ? frameAt(Double(a[4])!) : frame
 let out = URL(fileURLWithPath: a[3])
 func save(_ rep: NSBitmapImageRep, _ name: String) {
     try! rep.representation(using: .png, properties: [:])!.write(to: out.appendingPathComponent(name))
@@ -20,10 +23,28 @@ func canvas(_ w: Int, _ h: Int, _ draw: (CGContext) -> Void) -> NSBitmapImageRep
 }
 // Preview: the whole frame, 1280 wide.
 save(canvas(1280, 720) { $0.interpolationQuality = .high; $0.draw(frame, in: CGRect(x: 0, y: 0, width: 1280, height: 720)) }, "preview.png")
-// Icon: the iris, in macOS's rounded square (824 of 1024, corners 185).
-let W = Double(frame.width), H = Double(frame.height)
-let side = H * 0.82, cx = W * 0.59, cy = H * 0.37
-let crop = frame.cropping(to: CGRect(x: min(max(cx - side / 2, 0), W - side), y: min(max(cy - side / 2, 0), H - side), width: side, height: side))!
+// Icon: the iris, centred, in macOS's rounded square (824 of 1024, corners 185).
+// The pupil is the dark disc nearest the middle: the middle of the dark pixels near the
+// frame's centre, looked for again round that, closer each time, so the dark background
+// round the edges stops counting.
+let W = Double(iconFrame.width), H = Double(iconFrame.height)
+let pixels = NSBitmapImageRep(cgImage: iconFrame)
+var cx = W / 2, cy = H / 2
+for reach in [0.3, 0.2, 0.14, 0.11, 0.11] {
+    var sx = 0.0, sy = 0.0, n = 0.0
+    let r = H * reach
+    for y in stride(from: Int(max(0, cy - r)), to: Int(min(H, cy + r)), by: 2) {
+        for x in stride(from: Int(max(0, cx - r)), to: Int(min(W, cx + r)), by: 2) {
+            guard hypot(Double(x) - cx, Double(y) - cy) < r, let c = pixels.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+            if c.redComponent + c.greenComponent + c.blueComponent < 0.12 { sx += Double(x); sy += Double(y); n += 1 }
+        }
+    }
+    if n > 0 { cx = sx / n; cy = sy / n }
+}
+// As much of the frame round it as fits, up to nine tenths of its height.
+let side = min(H * 0.9, 2 * min(cx, W - cx, cy, H - cy))
+print("Icon: pupil at \(Int(cx)), \(Int(cy)) of \(Int(W))x\(Int(H)); \(Int(side)) square")
+let crop = iconFrame.cropping(to: CGRect(x: cx - side / 2, y: cy - side / 2, width: side, height: side))!
 save(canvas(1024, 1024) { c in
     let box = CGRect(x: 100, y: 100, width: 824, height: 824)
     c.setShadow(offset: CGSize(width: 0, height: -10), blur: 24, color: NSColor.black.withAlphaComponent(0.4).cgColor)

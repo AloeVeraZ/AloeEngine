@@ -26,12 +26,19 @@ protocol Surface: NSView {
     func pointer(x: Double, y: Double)
     /// The settings changed.
     func applyPrefs()
+    /// Another app came forward: stop following the pointer.
+    func stopFollowing()
+}
+
+extension Surface {
+    func stopFollowing() {}
 }
 
 extension EyeView: Surface {
     func press(x: Double, y: Double) { model.press(x: x, y: y) }
     func pointer(x: Double, y: Double) { model.pointer(x: x, y: y) }
     func applyPrefs() { model.sleepMs = Double(Prefs.sleepMs) }
+    func stopFollowing() { model.stopFollowing() }
 }
 
 enum Surfaces {

@@ -40,7 +40,7 @@ JSON
 # The preview and the icon, from the eye's recording (art/eye.mov, made by RecordEye).
 if [[ -f "$here/art/eye.mov" && ! -f "$here/art/icon-1024.png" ]]; then
     xcrun swiftc -O -o "$work/MakeArt" "$here/art/MakeArt.swift" 2>/dev/null
-    "$work/MakeArt" "$here/art/eye.mov" 22 "$here/art"
+    "$work/MakeArt" "$here/art/eye.mov" 22 "$here/art" 24
 fi
 cp "$here/art/preview.png" "$paper/preview.png"
 # The guide to making your own, opened from the library's Add menu.
