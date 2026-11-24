@@ -9,7 +9,7 @@ A local-only macOS live wallpaper in the style of Wallpaper Engine, with one wal
 
 Swift files compiled straight with `swiftc` (no Xcode project, no SwiftPM):
 
-- `Shared.swift`: used by both apps. `IDs` (bundle IDs, DistributedNotification names), `Action` (keep / pause / stop=freeze), `Prefs` (the shared `io.github.aloeveraz.engine` defaults domain: running, selected, sleepSeconds, wakeOnClick, followPointer, performance = adaptive|full|lowest, onBattery), `Wallpaper` (reads `Contents/Resources/Wallpapers/*/wallpaper.json`).
+- `Shared.swift`: used by both apps. `IDs` (bundle IDs, DistributedNotification names), `Action` (keep / pause / stop=freeze), `Prefs` (the shared `io.github.aloeveraz.engine` defaults domain: running, selected, sleepSeconds, wakeOnClick, followPointer, performance = adaptive|full|lowest, onBattery), `Wallpaper` (reads `wallpaper.json` folders from the bundle's `Contents/Resources/Wallpapers` and the user's `~/Library/Application Support/Aloe Engine/Wallpapers`; kinds native|image|video|shader; `add()` copies a file or folder in, `newShader()` makes the starter).
 - `AloeEngine.swift`: the **library** app (SwiftUI). Library grid, Settings tab (open at login, battery rule, effects mode), sidebar with a `LivePreview` (an `EyeView` at level 1 that re-rouses itself) and properties. It starts the helper and sets the login item. Closing the window quits it. `AloeEngine --login` re-registers the login item and exits (used by build.sh).
 - `Helper.swift`: the **wallpaper helper**, `Aloe Engine Wallpaper.app` (AppKit + Metal only: no SwiftUI, no WebKit, `LSUIElement`, accessory policy, no Dock or menu bar icon).
   - `Load`: other apps' CPU (host_statistics) and GPU (IOAccelerator "Device Utilization %"), less 2× (CPU) / 2.5× (GPU) the wallpaper's own, because the window server composites its frames. Also thermal state and Low Power Mode.
@@ -23,6 +23,9 @@ Swift files compiled straight with `swiftc` (no Xcode project, no SwiftPM):
   - `EyeGPU`: a shared device, queue and pipelines.
   - `EyeQuality`: the levels.
   - `EyeView`: a CAMetalLayer and a display link. It renders only `visibleRects` (scissored) and draws the whole frame twice a second, or when something newly comes into view. The light is drawn at ≤30/s. It also carries the pacing counters.
+- `Surfaces.swift`: the `Surface` protocol the helper draws through (EyeView conforms), plus `ImageSurface` (a layer's contents), `VideoSurface` (muted `AVPlayerLooper`) and `ShaderSurface` (the user's `.metal` wrapped with a prelude and postlude, 60 fps, scissored to `visibleRects`, whole frames twice in a row so both drawables refresh). `Surfaces.make` picks one.
+- `WALLPAPERS.md`: the user-facing guide to making wallpapers; build.sh copies it into Resources (Add ▸ How to Make a Wallpaper). `examples/purple-tide`: a sample shader wallpaper.
+- The library's Add menu, drop target and `AloeEngine --add <paths>` add user wallpapers. The helper rebuilds its walls when `Wallpaper.current().signature` changes (checked on settings changes and every 1.5 s), which is how a saved shader reloads live.
 - `EyeShaders.swift`: Metal source string (flow, eye, restCells, cells, glow, down, light, screen), translated line for line from the WebGL shaders (gl_FragCoord flip, `gmod`, `sstep`, `sq`).
 - `art/`: `eye.mov` (recording, ~450 MB), `preview.png`, `icon-1024.png`, `MakeArt.swift` (makes preview and icon from a frame of the recording; only run if the icon is missing).
 

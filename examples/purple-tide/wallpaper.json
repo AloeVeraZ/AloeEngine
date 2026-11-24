@@ -1,0 +1,7 @@
+{
+  "title": "Purple Tide",
+  "author": "Aloe",
+  "description": "An example shader wallpaper: slow purple bands that bend toward the pointer, with a ring where you click.",
+  "type": "shader",
+  "file": "wallpaper.metal"
+}

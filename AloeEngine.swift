@@ -8,11 +8,17 @@
 import Cocoa
 import SwiftUI
 import ServiceManagement
+import UniformTypeIdentifiers
 
 final class Model: ObservableObject {
     static let shared = Model()
-    let papers = Wallpaper.installed()
+    @Published private(set) var papers = Wallpaper.installed()
     @Published var helperState = "Starting..."
+    /// Something went wrong adding a wallpaper.
+    @Published var problem: String?
+    /// Bumped when the picked wallpaper's files change, so its preview is made again.
+    @Published var previewVersion = 0
+    private var signatures: [String: String] = [:]
 
     @Published var running = Prefs.running { didSet { save("running", running) } }
     @Published var selected = Prefs.selected { didSet { save("selected", selected) } }
@@ -29,6 +35,71 @@ final class Model: ObservableObject {
         DistributedNotificationCenter.default().addObserver(forName: IDs.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.running != Prefs.running else { return }
             self.running = Prefs.running
+        }
+    }
+
+    /// Looks at the wallpaper folders again (on coming forward, and every second while open).
+    func reload() {
+        let now = Wallpaper.installed()
+        let sigs = Dictionary(now.map { ($0.id, $0.signature) }, uniquingKeysWith: { a, _ in a })
+        if sigs != signatures {
+            if !signatures.isEmpty, sigs[selected] != signatures[selected] { previewVersion += 1 }
+            signatures = sigs
+            papers = now
+        }
+        if !papers.contains(where: { $0.id == selected }) { selected = "aloe-eye" }
+    }
+
+    /// Adds each file or folder as a wallpaper of your own; returns the last one added.
+    @discardableResult
+    func add(_ urls: [URL]) -> Wallpaper? {
+        var last: Wallpaper?
+        var errors: [String] = []
+        for url in urls {
+            do { last = try Wallpaper.add(url) } catch { errors.append(error.localizedDescription) }
+        }
+        problem = errors.isEmpty ? nil : errors.joined(separator: "\n")
+        reload()
+        return last
+    }
+
+    func chooseFiles() -> Wallpaper? {
+        let panel = NSOpenPanel()
+        panel.title = "Add Wallpapers"
+        panel.message = "Choose pictures, videos (mp4, mov, m4v), Metal shaders (.metal) or wallpaper folders."
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = true
+        let exts = Wallpaper.imageTypes + Wallpaper.videoTypes + Wallpaper.shaderTypes
+        panel.allowedContentTypes = exts.compactMap { UTType(filenameExtension: $0) } + [.folder]
+        guard panel.runModal() == .OK else { return nil }
+        return add(panel.urls)
+    }
+
+    func newShader() -> Wallpaper? {
+        do {
+            let paper = try Wallpaper.newShader()
+            reload()
+            NSWorkspace.shared.open(paper.fileURL)
+            return paper
+        } catch { problem = error.localizedDescription; return nil }
+    }
+
+    /// Into the Trash, so it can be got back.
+    func delete(_ paper: Wallpaper) {
+        guard paper.isUser else { return }
+        do { try FileManager.default.trashItem(at: paper.folder, resultingItemURL: nil) } catch { problem = error.localizedDescription }
+        reload()
+    }
+
+    static func openFolder() {
+        try? FileManager.default.createDirectory(at: Wallpaper.userRoot, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(Wallpaper.userRoot)
+    }
+
+    static func openGuide() {
+        if let guide = Bundle.main.url(forResource: "WALLPAPERS", withExtension: "md") {
+            NSWorkspace.shared.open([guide], withApplicationAt: URL(fileURLWithPath: "/System/Applications/TextEdit.app"), configuration: NSWorkspace.OpenConfiguration())
         }
     }
 
@@ -86,6 +157,18 @@ struct LivePreview: NSViewRepresentable {
     }
 }
 
+/// Your own wallpaper, small, drawn just as on the desktop.
+struct SurfacePreview: NSViewRepresentable {
+    let paper: Wallpaper
+    func makeNSView(context: Context) -> NSView {
+        let view = Surfaces.make(paper, frame: NSRect(x: 0, y: 0, width: 308, height: 190))
+        view.quality = EyeQuality.levels[1]
+        return view
+    }
+    func updateNSView(_ view: NSView, context: Context) {}
+    static func dismantleNSView(_ view: NSView, coordinator: ()) { (view as? Surface)?.freeze() }
+}
+
 struct Tile: View {
     let paper: Wallpaper
     let selected: Bool
@@ -106,7 +189,12 @@ struct Tile: View {
                         .padding(6)
                 }
             }
-            Text(paper.title).font(.callout.weight(.medium)).padding(.horizontal, 10).padding(.vertical, 8)
+            HStack {
+                Text(paper.title).font(.callout.weight(.medium)).lineLimit(1)
+                Spacer()
+                Text(paper.kindLabel).font(.caption2).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
         }
         .frame(width: 200)
         .background(Color(nsColor: .controlBackgroundColor))
@@ -130,6 +218,7 @@ struct LibraryView: View {
     @State private var tab = 0
     @State private var loginOn = SMAppService.loginItem(identifier: IDs.helper).status == .enabled
     @State private var loginError: String?
+    @State private var dropping = false
 
     var pickedPaper: Wallpaper? { model.papers.first { $0.id == picked } }
 
@@ -142,6 +231,14 @@ struct LibraryView: View {
                         Text("Settings").tag(1)
                     }
                     .pickerStyle(.segmented).labelsHidden().frame(width: 220)
+                    Menu {
+                        Button("Add Picture, Video or Shader…") { if let p = model.chooseFiles() { picked = p.id } }
+                        Button("New Shader") { if let p = model.newShader() { picked = p.id } }
+                        Divider()
+                        Button("Open Wallpapers Folder") { Model.openFolder() }
+                        Button("How to Make a Wallpaper") { Model.openGuide() }
+                    } label: { Label("Add", systemImage: "plus") }
+                    .fixedSize()
                     Spacer()
                     Text(model.helperState).font(.caption).foregroundStyle(.secondary)
                     Button { model.running.toggle() } label: {
@@ -150,6 +247,16 @@ struct LibraryView: View {
                 }
                 .padding(16)
                 Divider()
+                if let problem = model.problem {
+                    HStack {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+                        Text(problem).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Button { model.problem = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                    }
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    Divider()
+                }
                 if tab == 0 { library } else { settings }
             }
             .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
@@ -166,9 +273,41 @@ struct LibraryView: View {
                     Tile(paper: paper, selected: paper.id == picked, active: paper.id == model.selected && model.running)
                         .onTapGesture(count: 2) { picked = paper.id; model.selected = paper.id; model.running = true }
                         .onTapGesture { picked = paper.id }
+                        .contextMenu {
+                            Button("Apply") { picked = paper.id; model.selected = paper.id; model.running = true }
+                            if paper.isUser {
+                                if paper.kind == .shader { Button("Edit Shader") { NSWorkspace.shared.open(paper.fileURL) } }
+                                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([paper.fileURL]) }
+                                Divider()
+                                Button("Move to Trash", role: .destructive) { model.delete(paper) }
+                            }
+                        }
                 }
+                DropTile()
+                    .onTapGesture { if let p = model.chooseFiles() { picked = p.id } }
             }
             .padding(16)
+        }
+        .onDrop(of: [.fileURL], isTargeted: $dropping) { providers in
+            var urls: [URL] = []
+            let group = DispatchGroup()
+            for provider in providers {
+                group.enter()
+                _ = provider.loadObject(ofClass: URL.self) { url, _ in
+                    DispatchQueue.main.async {
+                        if let url { urls.append(url) }
+                        group.leave()
+                    }
+                }
+            }
+            group.notify(queue: .main) { if let p = model.add(urls) { picked = p.id } }
+            return true
+        }
+        .overlay {
+            if dropping {
+                RoundedRectangle(cornerRadius: 12).strokeBorder(Color.accentColor, style: StrokeStyle(lineWidth: 3, dash: [8]))
+                    .padding(6).allowsHitTesting(false)
+            }
         }
     }
 
@@ -207,8 +346,10 @@ struct LibraryView: View {
         if let paper = pickedPaper {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    LivePreview()
-                        .id(paper.id)
+                    Group {
+                        if paper.kind == .native { LivePreview() } else { SurfacePreview(paper: paper) }
+                    }
+                        .id("\(paper.id)#\(model.previewVersion)")
                         .frame(height: 190)
                         .background(Color.black)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -217,33 +358,79 @@ struct LibraryView: View {
                         Text("by \(paper.author)").font(.caption).foregroundStyle(.secondary)
                     }
                     Text(paper.description).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if paper.kind == .shader, let error = ShaderCheck.error(for: paper, version: model.previewVersion) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("The shader doesn't compile", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red).font(.callout.weight(.medium))
+                            Text(error).font(.caption.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                     if paper.id == model.selected && model.running {
                         Label("On your desktop", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                     } else {
                         Button { model.selected = paper.id; model.running = true } label: { Text("Apply").frame(maxWidth: .infinity) }
                             .controlSize(.large).buttonStyle(.borderedProminent)
                     }
-                    Divider()
-                    Text("Properties").font(.headline)
-                    VStack(alignment: .leading, spacing: 4) {
+                    if paper.isUser {
                         HStack {
-                            Text("Shuts after")
-                            Spacer()
-                            Text("\(Int(model.sleepSeconds)) s").monospacedDigit().foregroundStyle(.secondary)
+                            if paper.kind == .shader { Button("Edit Shader") { NSWorkspace.shared.open(paper.fileURL) } }
+                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([paper.fileURL]) }
                         }
-                        Slider(value: $model.sleepSeconds, in: 5...120, step: 1)
-                        Text("How long the eye stays open without a click on the desktop.").font(.caption).foregroundStyle(.secondary)
                     }
-                    Toggle("Wakes when the desktop is clicked", isOn: $model.wakeOnClick)
-                    Toggle("Sees the pointer", isOn: $model.followPointer)
-                    Text("Click the open eye and it starts and looks at you. Double-click it and it follows the pointer for five to eight seconds.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    if paper.kind == .native { properties }
                 }
                 .padding(16)
             }
         } else {
             Text("No wallpaper selected").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+    }
+
+    @ViewBuilder var properties: some View {
+        Divider()
+        Text("Properties").font(.headline)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Shuts after")
+                Spacer()
+                Text("\(Int(model.sleepSeconds)) s").monospacedDigit().foregroundStyle(.secondary)
+            }
+            Slider(value: $model.sleepSeconds, in: 5...120, step: 1)
+            Text("How long the eye stays open without a click on the desktop.").font(.caption).foregroundStyle(.secondary)
+        }
+        Toggle("Wakes when the desktop is clicked", isOn: $model.wakeOnClick)
+        Toggle("Sees the pointer", isOn: $model.followPointer)
+        Text("Click the open eye and it starts and looks at you. Double-click it and it follows the pointer for five to eight seconds.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// The tile after the last one: where to drop or pick your own.
+struct DropTile: View {
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "plus.rectangle.on.rectangle").font(.system(size: 28)).foregroundStyle(.secondary)
+            Text("Add your own").font(.callout.weight(.medium))
+            Text("Drop a picture, video or .metal shader here").font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }
+        .padding(10)
+        .frame(width: 200, height: 160)
+        .background(Color(nsColor: .controlBackgroundColor).opacity(0.5))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.2), style: StrokeStyle(lineWidth: 1, dash: [5])))
+        .contentShape(Rectangle())
+    }
+}
+
+/// What the Metal compiler says of a shader wallpaper, remembered until its file changes.
+enum ShaderCheck {
+    private static var cache: [String: String?] = [:]
+    static func error(for paper: Wallpaper, version: Int) -> String? {
+        let key = paper.signature
+        if let known = cache[key] { return known }
+        let source = (try? String(contentsOf: paper.fileURL, encoding: .utf8)) ?? ""
+        let error = ShaderSurface.compile(source: source, device: EyeGPU.shared.device).1
+        cache[key] = .some(error)
+        return error
     }
 }
 
@@ -259,6 +446,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? login.register()
         }
         Model.shared.startHelper()
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in Model.shared.reload() }
+        // Your shader saved in an editor shows here (and on the desktop) within a second.
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Model.shared.reload() }
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 640),
                           styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "Aloe Engine"
@@ -286,6 +476,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? login.register()
             print(login.status == .enabled ? "Opens at login." : "Could not set it to open at login (status \(login.status.rawValue)).")
             exit(0)
+        }
+        // `--add <file or folder>...`: adds wallpapers of your own from the command line.
+        if let i = CommandLine.arguments.firstIndex(of: "--add") {
+            var failed = false
+            for path in CommandLine.arguments[(i + 1)...] {
+                do {
+                    let paper = try Wallpaper.add(URL(fileURLWithPath: (path as NSString).expandingTildeInPath))
+                    print("Added \(paper.title) (\(paper.kindLabel.lowercased())): \(paper.folder.path)")
+                } catch { print("\(path): \(error.localizedDescription)"); failed = true }
+            }
+            exit(failed ? 1 : 0)
         }
         let app = NSApplication.shared
         app.delegate = delegate

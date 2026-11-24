@@ -169,13 +169,14 @@ final class Wall: NSObject {
     let display: CGDirectDisplayID
     var screen: NSScreen
     let window: WallWindow
-    let view: EyeView
+    /// The eye, or one of your own (Surfaces.swift).
+    let view: Surface
     private(set) var action = Action.keep
 
-    init(screen: NSScreen) {
+    init(screen: NSScreen, paper: Wallpaper?) {
         self.screen = screen
         display = screen.displayID
-        view = EyeView(frame: NSRect(origin: .zero, size: screen.frame.size))
+        view = Surfaces.make(paper, frame: NSRect(origin: .zero, size: screen.frame.size))
         window = WallWindow(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false, screen: screen)
         super.init()
         window.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopWindow)))
@@ -226,9 +227,7 @@ final class Wall: NSObject {
         }
     }
 
-    func apply() {
-        view.model.sleepMs = Double(Prefs.sleepMs)
-    }
+    func apply() { view.applyPrefs() }
 
     /// The graphics card's time on it since this was last asked.
     private var gpuCounted = 0.0
@@ -316,7 +315,7 @@ final class Helper: NSObject, NSApplicationDelegate {
         NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged]) { [weak self] _ in self?.move() }
         // Windows being maximized, moved and closed send no notification: a look every second
         // and a half, which costs a fraction of a millisecond.
-        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in self?.evaluateSoon() }
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in self?.reloadIfChanged(); self?.evaluateSoon() }
         timer.tolerance = 0.5
         RunLoop.main.add(timer, forMode: .common)
         // What of each display can be seen, four times a second.
@@ -400,12 +399,13 @@ final class Helper: NSObject, NSApplicationDelegate {
         if !Prefs.running || locked { base = .stop }
         if onBattery { base = max(base, Prefs.action("onBattery")) }
         var running = 0, frozen = 0
+        let paper = currentPaper()
         for screen in NSScreen.screens {
             let id = screen.displayID
             if visible[id] == nil { visible[id] = .some(visibleParts(of: screen)) }
             let hidden = (visible[id] ?? nil)?.isEmpty == true
             let action = hidden ? .stop : base
-            let wall = walls[id] ?? { let w = Wall(screen: screen); walls[id] = w; return w }()
+            let wall = walls[id] ?? { let w = Wall(screen: screen, paper: paper); w.view.quality = EyeQuality.levels[governor.level]; walls[id] = w; return w }()
             wall.fit(screen)
             wall.view.visibleRects = visible[id] ?? nil
             wall.set(action)
@@ -460,7 +460,32 @@ final class Helper: NSObject, NSApplicationDelegate {
 
     private func settingsChanged() {
         Prefs.store.synchronize()
+        reloadIfChanged()
         walls.values.forEach { $0.apply() }
+        evaluate()
+    }
+
+    // MARK: Which wallpaper
+
+    /// The wallpaper the walls were made for, and its files as they were then.
+    private var paper: Wallpaper?
+    private var paperSignature = ""
+    private func currentPaper() -> Wallpaper? {
+        if paper == nil { paper = Wallpaper.current(); paperSignature = paper?.signature ?? "" }
+        return paper
+    }
+
+    /// Another wallpaper chosen, or the chosen one's files changed (a shader saved): the walls
+    /// are made again. Looked at with the settings and every second and a half, for a few
+    /// microseconds.
+    private func reloadIfChanged() {
+        let now = Wallpaper.current()
+        let signature = now?.signature ?? ""
+        guard signature != paperSignature else { return }
+        paper = now
+        paperSignature = signature
+        for wall in walls.values { wall.close() }
+        walls = [:]
         evaluate()
     }
 
@@ -575,7 +600,7 @@ final class Helper: NSObject, NSApplicationDelegate {
         // not when the Finder has got round to it.
         wall.set(.keep)
         let q = wall.local(p)
-        wall.view.model.press(x: q.x, y: q.y)
+        wall.view.press(x: q.x, y: q.y)
     }
 
     private func move() {
@@ -587,7 +612,7 @@ final class Helper: NSObject, NSApplicationDelegate {
         // Only what it could see: over the desktop, while it runs.
         guard let wall = wall(at: p), wall.action == .keep, onDesktop(p) else { return }
         let q = wall.local(p)
-        wall.view.model.pointer(x: q.x, y: q.y)
+        wall.view.pointer(x: q.x, y: q.y)
     }
 
 }

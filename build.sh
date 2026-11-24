@@ -21,11 +21,11 @@ mkdir -p "$app/Contents/MacOS" "$helper/Contents/MacOS" "$paper"
 
 # The helper links nothing it does not use: no SwiftUI, no WebKit. Both optimised for size.
 xcrun swiftc -O -parse-as-library -o "$helper/Contents/MacOS/AloeEngineWallpaper" \
-    "$here/Shared.swift" "$here/EyeShaders.swift" "$here/Eye.swift" "$here/Helper.swift" \
-    -framework Cocoa -framework Metal -framework QuartzCore -framework CoreText -framework IOKit
+    "$here/Shared.swift" "$here/EyeShaders.swift" "$here/Eye.swift" "$here/Surfaces.swift" "$here/Helper.swift" \
+    -framework Cocoa -framework Metal -framework AVFoundation -framework QuartzCore -framework CoreText -framework IOKit
 xcrun swiftc -O -parse-as-library -o "$app/Contents/MacOS/AloeEngine" \
-    "$here/Shared.swift" "$here/EyeShaders.swift" "$here/Eye.swift" "$here/AloeEngine.swift" \
-    -framework Cocoa -framework SwiftUI -framework Metal -framework QuartzCore -framework CoreText -framework ServiceManagement
+    "$here/Shared.swift" "$here/EyeShaders.swift" "$here/Eye.swift" "$here/Surfaces.swift" "$here/AloeEngine.swift" \
+    -framework Cocoa -framework SwiftUI -framework AVFoundation -framework UniformTypeIdentifiers -framework Metal -framework QuartzCore -framework CoreText -framework ServiceManagement
 
 cat > "$paper/wallpaper.json" <<JSON
 {
@@ -43,6 +43,8 @@ if [[ -f "$here/art/eye.mov" && ! -f "$here/art/icon-1024.png" ]]; then
     "$work/MakeArt" "$here/art/eye.mov" 22 "$here/art"
 fi
 cp "$here/art/preview.png" "$paper/preview.png"
+# The guide to making your own, opened from the library's Add menu.
+cp "$here/WALLPAPERS.md" "$app/Contents/Resources/WALLPAPERS.md"
 iconset="$work/AppIcon.iconset"
 mkdir -p "$iconset"
 for s in 16 32 128 256 512; do
