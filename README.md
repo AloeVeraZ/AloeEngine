@@ -8,15 +8,19 @@ I wanted something like Wallpaper Engine on my Mac, just to run one live wallpap
 
 ## Install
 
-1. Download `AloeEngine-1.0.0-macOS.dmg` from [Releases](../../releases/latest).
-2. Open it and drag **Aloe Engine** into **Applications**.
-3. Open Aloe Engine from Applications.
-
-The app isn't notarized by Apple, so the first time you open it macOS says it can't verify it. Click **Done**, go to **System Settings ▸ Privacy & Security**, scroll down, and click **Open Anyway**. Or run this once in Terminal:
+**Easiest:** paste this into Terminal. It downloads the latest version, puts it in Applications and opens it, with no security warning:
 
 ```bash
-xattr -dr com.apple.quarantine "/Applications/Aloe Engine.app"
+curl -fsSL https://raw.githubusercontent.com/AloeVeraZ/AloeEngine/main/install.sh | bash
 ```
+
+**Or download it:**
+
+1. Download the `.dmg` from [Releases](../../releases/latest) and open it.
+2. Drag **Aloe Engine** onto the **Applications** arrow.
+3. Open Aloe Engine from Applications.
+
+The app isn't notarized by Apple, so the first time you open a downloaded copy macOS says it can't verify it. The install window walks you through it: click **Done**, double-click **Open Security Settings** in that window, scroll down and click **Open Anyway**, then open Aloe Engine again. You only do this once.
 
 If you open it straight from the disk image, it offers to move itself to Applications.
 

@@ -2,7 +2,7 @@
 
 A local-only macOS live wallpaper in the style of Wallpaper Engine, with one wallpaper, "Aloe Eye". It is a native Swift + Metal port of the High FX eye from the user's site aloeveraz.github.io (`~/Github/AloeVeraZ.github.io`: `ego.js` and parts of `portfolio.js`).
 
-- Published at github.com/AloeVeraZ/AloeEngine (public, `main` only, pushed as the user, with no Claude co-author trailers). Releases follow the Torque pattern: "Aloe Engine V1 (v1.0.0)", tag `v1.0.0`, one asset `AloeEngine-<version>-macOS.dmg` from `./build.sh release` (universal, ad-hoc signed, not notarized). The version is `version=` in build.sh.
+- Published at github.com/AloeVeraZ/AloeEngine (public, `main` only, pushed as the user, with no Claude co-author trailers). Releases follow the Torque pattern: "Aloe Engine V1 (v1.0.0)", tag `v1.0.0`, one asset `AloeEngine-<version>-macOS.dmg` from `./build.sh release` (universal, ad-hoc signed, not notarized: there is only a free Apple Development certificate). The DMG window is styled by Finder AppleScript (a Finder window flashes during a release build): light background from `art/MakeDMGArt.swift` with the drag arrow and a "can't verify" help panel, plus an `Open Security Settings` alias to Security.prefPane (a .webloc can't open System Settings). The volume icon is added after the AppleScript, which otherwise clears it. `install.sh` is the curl one-line installer (curl downloads aren't quarantined). The library clears its own bundle's quarantine on first open so the helper isn't blocked separately. The version is `version=` in build.sh.
 - **Never change the site.** The app is self-contained and does not read the site at runtime. Read the site only as a reference when porting.
 
 ## Layout

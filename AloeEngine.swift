@@ -445,6 +445,16 @@ enum Installer {
         return path.hasPrefix("/Applications/") || path.hasPrefix(NSHomeDirectory() + "/Applications/")
     }
 
+    static func clearQuarantine() {
+        let path = Bundle.main.bundlePath
+        guard installed, getxattr(path, "com.apple.quarantine", nil, 0, 0, 0) >= 0 else { return }
+        let clear = Process()
+        clear.executableURL = URL(fileURLWithPath: "/usr/bin/xattr")
+        clear.arguments = ["-dr", "com.apple.quarantine", path]
+        try? clear.run()
+        clear.waitUntilExit()
+    }
+
     /// True if it moved and the new copy is starting (this one then quits).
     static func offerToMove() -> Bool {
         guard !installed else { return false }
@@ -512,6 +522,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Opened from the disk image or Downloads: it offers to move itself to Applications
         // first, and starts again from there.
         if Installer.offerToMove() { return }
+        // You opened it (past macOS's check, if it was downloaded), so its wallpaper helper
+        // inside is cleared too; otherwise macOS would ask about that again when it starts.
+        Installer.clearQuarantine()
         // The wallpaper starts at login unless you have turned that off (Settings > General).
         let login = SMAppService.loginItem(identifier: IDs.helper)
         if !UserDefaults.standard.bool(forKey: "loginChosen"), login.status != .enabled {

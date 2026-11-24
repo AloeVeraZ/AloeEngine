@@ -9,7 +9,7 @@
 #                        in dist/AloeEngine-<version>-macOS.dmg; touches nothing installed
 set -e
 here=${0:A:h}
-version=1.0.0
+version=1.0.1
 release=0
 [[ "$1" == release ]] && release=1
 if (( release )); then
@@ -111,14 +111,58 @@ codesign --force -s - "$app" >/dev/null
 rm -rf "$work"
 
 if (( release )); then
-    # The disk image: the app beside a shortcut to Applications, to drag it onto.
+    # The disk image: a window with the app, an arrow to Applications, and what to do if macOS
+    # won't open it (art/MakeDMGArt.swift draws it). The Finder lays the window out, so a
+    # Finder window flashes open for a moment while it does.
     dmg="$here/dist/AloeEngine-$version-macOS.dmg"
     stage=$(mktemp -d)
+    vol="Aloe Engine"
     cp -R "$app" "$stage/"
     ln -s /Applications "$stage/Applications"
+    xcrun swiftc -O -o "$stage.art" "$here/art/MakeDMGArt.swift"
+    "$stage.art" "$stage"
+    rm -f "$stage.art"
+    tiffutil -cathidpicheck "$stage/.background/background.png" "$stage/.background/background@2x.png" -out "$stage/.background/background.tiff" 2>/dev/null
+    rm "$stage/.background/"*.png
+    rw="$stage.rw.dmg"
+    # Room to spare: the Finder needs some to save the window's layout (it is compressed away).
+    size=$(( $(du -sm "$stage" | cut -f1) + 40 ))
+    hdiutil create -quiet -volname "$vol" -srcfolder "$stage" -fs HFS+ -format UDRW -size ${size}m -ov "$rw"
+    # Another copy of it mounted would take the name.
+    [[ -d "/Volumes/$vol" ]] && hdiutil detach -quiet "/Volumes/$vol" -force
+    hdiutil attach -quiet -readwrite -noverify -noautoopen "$rw"
+    osascript <<APPLESCRIPT
+tell application "Finder"
+    tell disk "$vol"
+        open
+        set current view of container window to icon view
+        set toolbar visible of container window to false
+        set statusbar visible of container window to false
+        set bounds of container window to {200, 120, 860, 648}
+        set opts to icon view options of container window
+        set arrangement of opts to not arranged
+        set icon size of opts to 112
+        set text size of opts to 13
+        set background picture of opts to file ".background:background.tiff"
+        set position of item "Aloe Engine.app" of container window to {170, 150}
+        set position of item "Applications" of container window to {490, 150}
+        set position of item "Open Security Settings" of container window to {545, 390}
+        close
+        open
+        update without registering applications
+        delay 1
+        close
+    end tell
+end tell
+APPLESCRIPT
+    # The eye as the disk's own icon (after the Finder is done: it clears it otherwise).
+    cp "$app/Contents/Resources/AppIcon.icns" "/Volumes/$vol/.VolumeIcon.icns"
+    SetFile -a C "/Volumes/$vol"
+    sync
+    hdiutil detach -quiet "/Volumes/$vol"
     rm -f "$dmg"
-    hdiutil create -quiet -volname "Aloe Engine" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
-    rm -rf "$stage"
+    hdiutil convert -quiet "$rw" -format UDZO -imagekey zlib-level=9 -o "$dmg"
+    rm -rf "$stage" "$rw"
     echo "Built $dmg"
     exit 0
 fi
