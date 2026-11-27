@@ -9,7 +9,7 @@
 #                        in dist/AloeEngine-<version>-macOS.dmg; touches nothing installed
 set -e
 here=${0:A:h}
-version=1.0.2
+version=1.0.3
 release=0
 [[ "$1" == release ]] && release=1
 if (( release )); then
