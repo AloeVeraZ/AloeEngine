@@ -12,6 +12,7 @@
 
 import Cocoa
 import Metal
+import simd
 import QuartzCore
 import CoreText
 
@@ -115,7 +116,7 @@ final class Effects {
     struct Gather {
         let cx: Double, cy: Double, iris: Double, irisX: Double, irisY: Double, irisR: Double
         let cell: Double, cols: Int, rows: Int
-        var from: [Double], angle: [Double], arrive: [Double], wind: [Double], cold: [Bool]
+        var from: [Float], angle: [Float], arrive: [Float], wind: [Float], cold: [Bool]
     }
     enum Kind { case ripple(Ripple), gather(Gather) }
     struct Job { let start: Double, duration: Double, kind: Kind }
@@ -124,16 +125,19 @@ final class Effects {
     var active: Bool { !jobs.isEmpty }
     var w = 1.0, h = 1.0, cellW = 1.0, cellH = 1.0
     var cols = 1, rows = 1
-    private var accum: [Float] = []
+    // Premultiplied colour and alpha per cell, added together, then made into bytes.
+    private var accum: [SIMD4<Float>] = []
     private(set) var bytes: [UInt8] = []
+    /// The swirl's own grid, kept between frames rather than made each one.
+    private var gatherGrid: [SIMD4<UInt8>] = []
 
     func size(w: Double, h: Double, cellW: Double, cellH: Double, cols: Int, rows: Int) {
         self.w = w; self.h = h; self.cellW = cellW; self.cellH = cellH; self.cols = cols; self.rows = rows
-        accum = [Float](repeating: 0, count: cols * rows * 4)
+        accum = [SIMD4<Float>](repeating: .zero, count: cols * rows)
         bytes = [UInt8](repeating: 0, count: cols * rows * 4)
     }
 
-    static let DOTS: [[Double]] = [[158, 107, 255], [255, 92, 184], [140, 140, 255], [206, 190, 255], [120, 70, 220]]
+    static let DOTS: [SIMD3<Float>] = [[158, 107, 255], [255, 92, 184], [140, 140, 255], [206, 190, 255], [120, 70, 220]]
 
     func ripple(x: Double, y: Double, high: Bool = true, duration: Double = 1900) {
         jobs.append(Job(start: nowMs(), duration: duration, kind: .ripple(Ripple(x: x, y: y, high: high))))
@@ -147,11 +151,13 @@ final class Effects {
         let count = min(4200, Int((Double(cols * rows) * 0.2).rounded()))
         var g = Gather(cx: cx, cy: cy, iris: iris, irisX: irisX, irisY: irisY, irisR: irisR, cell: cell, cols: cols, rows: rows,
                        from: [], angle: [], arrive: [], wind: [], cold: [])
+        g.from.reserveCapacity(count); g.angle.reserveCapacity(count); g.arrive.reserveCapacity(count)
+        g.wind.reserveCapacity(count); g.cold.reserveCapacity(count)
         for _ in 0..<count {
-            g.from.append(iris * 0.3 + sqrt(rnd()) * reach)
-            g.angle.append(rnd() * .pi * 2)
-            g.arrive.append(0.45 + rnd() * 0.4)
-            g.wind.append(1.3 + rnd() * 0.9)
+            g.from.append(Float(iris * 0.3 + sqrt(rnd()) * reach))
+            g.angle.append(Float(rnd() * .pi * 2))
+            g.arrive.append(Float(0.45 + rnd() * 0.4))
+            g.wind.append(Float(1.3 + rnd() * 0.9))
             g.cold.append(rnd() < 0.14)
         }
         jobs.append(Job(start: nowMs(), duration: ms, kind: .gather(g)))
@@ -160,88 +166,119 @@ final class Effects {
     /// Works out this frame's grid; false once nothing is left to draw.
     func step() -> Bool {
         guard !jobs.isEmpty else { return false }
-        for i in accum.indices { accum[i] = 0 }
-        let now = nowMs()
-        jobs = jobs.filter { job in
-            let t = (now - job.start) / job.duration
-            if t < 0 { return true }
-            let k = min(1, t)
-            switch job.kind {
-            case .ripple(let r): drawRipple(r, k)
-            case .gather(let g): drawGather(g, k)
+        let n = cols * rows
+        accum.withUnsafeMutableBufferPointer { acc in
+            acc.update(repeating: .zero)
+            let now = nowMs()
+            jobs = jobs.filter { job in
+                let t = (now - job.start) / job.duration
+                if t < 0 { return true }
+                let k = min(1, t)
+                switch job.kind {
+                case .ripple(let r): drawRipple(r, k, acc)
+                case .gather(let g): drawGather(g, k, acc)
+                }
+                return t < 1
             }
-            return t < 1
-        }
-        for i in 0..<(cols * rows) {
-            let o = i * 4
-            let a = min(1, accum[o + 3])
-            if a * 255 < 6 { bytes[o] = 0; bytes[o + 1] = 0; bytes[o + 2] = 0; bytes[o + 3] = 0; continue }
-            bytes[o] = UInt8(min(255, accum[o] / a * 255))
-            bytes[o + 1] = UInt8(min(255, accum[o + 1] / a * 255))
-            bytes[o + 2] = UInt8(min(255, accum[o + 2] / a * 255))
-            bytes[o + 3] = UInt8(a * 255)
+            bytes.withUnsafeMutableBytes { raw in
+                let out = raw.bindMemory(to: SIMD4<UInt8>.self)
+                for i in 0..<n {
+                    let v = acc[i]
+                    let a = min(1, v.w)
+                    if a * 255 < 6 { out[i] = .zero; continue }
+                    let c = simd_min(SIMD3<Float>(v.x, v.y, v.z) / a * 255, SIMD3<Float>(repeating: 255))
+                    out[i] = SIMD4<UInt8>(UInt8(c.x), UInt8(c.y), UInt8(c.z), UInt8(a * 255))
+                }
+            }
         }
         return true
     }
 
-    private func add(_ i: Int, _ c: [Double], _ alpha: Double) {
+    /// `c` in 0...255.
+    @inline(__always)
+    private static func add(_ acc: UnsafeMutableBufferPointer<SIMD4<Float>>, _ i: Int, _ c: SIMD3<Float>, _ alpha: Float) {
         guard alpha > 0.001 else { return }
-        let o = i * 4
-        accum[o] += Float(c[0] / 255 * alpha)
-        accum[o + 1] += Float(c[1] / 255 * alpha)
-        accum[o + 2] += Float(c[2] / 255 * alpha)
-        accum[o + 3] += Float(alpha)
+        let p = c / 255 * alpha
+        acc[i] += SIMD4<Float>(p.x, p.y, p.z, alpha)
+    }
+
+    /// The columns whose centres fall within [x0, x1] (points), clamped to the grid.
+    @inline(__always)
+    private func columns(_ x0: Float, _ x1: Float) -> Range<Int> {
+        let cw = Float(cellW)
+        let lo = max(0, Int((x0 / cw - 0.5).rounded(.up)))
+        let hi = min(cols - 1, Int((x1 / cw - 0.5).rounded(.down)))
+        return lo <= hi ? lo..<(hi + 1) : 0..<0
     }
 
     /// The ripple a press sends out (portfolio.js, ripple): at High a flash where it landed and
-    /// six rings, each fainter and later, drawn with 'lighter'.
-    private func drawRipple(_ r: Ripple, _ t: Double) {
+    /// six rings, each fainter and later, drawn with 'lighter'. Only the cells each ring and the
+    /// flash can touch are visited.
+    private func drawRipple(_ r: Ripple, _ t: Double, _ acc: UnsafeMutableBufferPointer<SIMD4<Float>>) {
         let reach = hypot(max(r.x, w - r.x), max(r.y, h - r.y)) * 1.05
         let rings = r.high ? 6 : 3, gap = 0.1
-        let s = (cellW + cellH) / 2
-        let easeOut = { (t: Double) in 1 - pow(1 - t, 3) }
-        var ringData: [(radius: Double, lw: Double, colour: [Double], alpha: Double)] = []
+        let s = Float((cellW + cellH) / 2)
+        let rx = Float(r.x), ry = Float(r.y), cw = Float(cellW), ch = Float(cellH)
+        let glowOn = r.high && t < 0.45
+        let gk = Float(t / 0.45), gR = Float(reach) * (0.08 + 0.3 * gk)
+        if glowOn {
+            let a0 = (1 - gk) * 0.8, a1 = (1 - gk) * 0.3
+            let inner: SIMD3<Float> = [255, 236, 250], mid: SIMD3<Float> = [176, 130, 255], outer: SIMD3<Float> = [120, 70, 220]
+            for j in 0..<rows {
+                let y = (Float(j) + 0.5) * ch, dy = y - ry
+                guard abs(dy) < gR else { continue }
+                let half = (gR * gR - dy * dy).squareRoot()
+                for i in columns(rx - half, rx + half) {
+                    let x = (Float(i) + 0.5) * cw
+                    let d = ((x - rx) * (x - rx) + dy * dy).squareRoot()
+                    guard d < gR else { continue }
+                    let p = d / gR
+                    if p < 0.4 {
+                        let q = p / 0.4
+                        Effects.add(acc, j * cols + i, inner + (mid - inner) * q, a0 + (a1 - a0) * q)
+                    } else {
+                        let q = (p - 0.4) / 0.6
+                        Effects.add(acc, j * cols + i, mid + (outer - mid) * q, a1 * (1 - q))
+                    }
+                }
+            }
+        }
         for i in 0..<rings {
             let k = (t - Double(i) * gap) / (1 - Double(rings - 1) * gap)
             if k <= 0 || k >= 1 { continue }
             let idx = i % Effects.DOTS.count == 0 ? 3 : i % Effects.DOTS.count
-            ringData.append((reach * easeOut(k), 1 + (r.high ? 9 : 6) * (1 - k) / (1 + Double(i) * 0.5), Effects.DOTS[idx],
-                             pow(1 - k, 1.4) * (0.7 - Double(i) * 0.08)))
-        }
-        let glowOn = r.high && t < 0.45
-        let gk = t / 0.45, gR = reach * (0.08 + 0.3 * gk)
-        for j in 0..<rows {
-            let y = (Double(j) + 0.5) * cellH
-            for i in 0..<cols {
-                let x = (Double(i) + 0.5) * cellW
-                let d = hypot(x - r.x, y - r.y)
-                let cell = j * cols + i
-                if glowOn && d < gR {
-                    let p = d / gR
-                    let c: [Double], a: Double
-                    if p < 0.4 {
-                        let q = p / 0.4
-                        c = [255 + (176 - 255) * q, 236 + (130 - 236) * q, 250 + (255 - 250) * q]
-                        a = (1 - gk) * 0.8 + ((1 - gk) * 0.3 - (1 - gk) * 0.8) * q
-                    } else {
-                        let q = (p - 0.4) / 0.6
-                        c = [176 + (120 - 176) * q, 130 + (70 - 130) * q, 255 + (220 - 255) * q]
-                        a = (1 - gk) * 0.3 * (1 - q)
+            let radius = Float(reach * (1 - pow(1 - k, 3)))
+            let lw = Float(1 + (r.high ? 9 : 6) * (1 - k) / (1 + Double(i) * 0.5))
+            let colour = Effects.DOTS[idx]
+            let alpha = Float(pow(1 - k, 1.4) * (0.7 - Double(i) * 0.08))
+            let band = lw / 2 + s
+            let outerR = radius + band, innerR = max(0, radius - band)
+            for j in 0..<rows {
+                let y = (Float(j) + 0.5) * ch, dy = y - ry, dy2 = dy * dy
+                guard abs(dy) <= outerR else { continue }
+                let xo = (outerR * outerR - dy2).squareRoot()
+                let xi = innerR > abs(dy) ? (innerR * innerR - dy2).squareRoot() : 0
+                // Left and right of the centre (one span when the row cuts the ring's hole not at all).
+                let spans: (Range<Int>, Range<Int>) = xi > 0
+                    ? (columns(rx - xo, rx - xi), columns(rx + xi, rx + xo))
+                    : (columns(rx - xo, rx + xo), 0..<0)
+                for span in [spans.0, spans.1] {
+                    for c in span {
+                        let x = (Float(c) + 0.5) * cw
+                        let d = ((x - rx) * (x - rx) + dy2).squareRoot()
+                        let dist = abs(d - radius)
+                        if dist > band { continue }
+                        let overlap = max(0, min(dist + s / 2, lw / 2) - max(dist - s / 2, -lw / 2))
+                        Effects.add(acc, j * cols + c, colour, alpha * overlap / s)
                     }
-                    add(cell, c, a)
-                }
-                for ring in ringData {
-                    let dist = abs(d - ring.radius)
-                    if dist > ring.lw / 2 + s { continue }
-                    let overlap = max(0, min(dist + s / 2, ring.lw / 2) - max(dist - s / 2, -ring.lw / 2))
-                    add(cell, ring.colour, ring.alpha * overlap / s)
                 }
             }
         }
     }
 
-    private static func irisColour(_ k: Double) -> [Double] {
-        let mixed = { (a: Double, b: Double, s: Double) in a + (b - a) * s }
+    @inline(__always)
+    private static func irisColour(_ k: Float) -> SIMD3<Float> {
+        @inline(__always) func mixed(_ a: Float, _ b: Float, _ s: Float) -> Float { a + (b - a) * s }
         if k < 0.6 { let s = k / 0.6; return [255, mixed(205, 128, s), mixed(240, 214, s)] }
         if k < 1.3 { let s = (k - 0.6) / 0.7; return [mixed(255, 189, s), 128, mixed(214, 255, s)] }
         let s = min(1, (k - 1.3) / 2)
@@ -250,44 +287,58 @@ final class Effects {
 
     /// The eye's own dots drawn in to its pupil as it comes alive (portfolio.js, pourIntoIris),
     /// each on its own winding way in, and a flash in the pupil at the end.
-    private func drawGather(_ g: Gather, _ t: Double) {
-        let swell = min(1, t / 0.1)
-        var grid = [UInt8](repeating: 0, count: g.cols * g.rows * 4)
-        let cyan: [Double] = [140, 140, 255]
-        for i in 0..<g.from.count {
-            for tail in 0..<6 {
-                let s = min(1, max(0, t - Double(tail) * 0.02) / g.arrive[i])
-                if s >= 1 { break }
-                let r = max(0.4, g.from[i] * pow(1 - s, 1.7))
-                let a = g.angle[i] + t * 2.4 + g.wind[i] * log(g.from[i] / r)
-                let colour = g.cold[i] ? cyan : Effects.irisColour(r / g.iris)
-                let alpha = (235 * swell * (1 - Double(tail) * 0.15)).rounded()
-                let px = Int((g.cx + cos(a) * r).rounded()), py = Int((g.cy + sin(a) * r).rounded())
-                if px < 0 || py < 0 || px >= g.cols || py >= g.rows { continue }
-                let o = (py * g.cols + px) * 4
-                if Double(grid[o + 3]) >= alpha { continue }
-                grid[o] = UInt8(colour[0]); grid[o + 1] = UInt8(colour[1]); grid[o + 2] = UInt8(colour[2]); grid[o + 3] = UInt8(alpha)
-            }
-        }
-        let flashOn = t > 0.7
-        let fk = (t - 0.7) / 0.3, fR = g.irisR * (0.3 + fk)
-        for j in 0..<rows {
-            let y = (Double(j) + 0.5) * cellH
-            let gy = Int(y / g.cell)
-            for i in 0..<cols {
-                let x = (Double(i) + 0.5) * cellW
-                let cell = j * cols + i
-                let gx = Int(x / g.cell)
-                if gx < g.cols && gy < g.rows {
-                    let o = (gy * g.cols + gx) * 4
-                    let a = Double(grid[o + 3]) / 255
-                    if a > 0 { add(cell, [Double(grid[o]), Double(grid[o + 1]), Double(grid[o + 2])], a) }
+    private func drawGather(_ g: Gather, _ t: Double, _ acc: UnsafeMutableBufferPointer<SIMD4<Float>>) {
+        let swell = Float(min(1, t / 0.1))
+        let tf = Float(t)
+        let n = g.cols * g.rows
+        if gatherGrid.count != n { gatherGrid = [SIMD4<UInt8>](repeating: .zero, count: n) }
+        let cyan: SIMD3<Float> = [140, 140, 255]
+        let gcx = Float(g.cx), gcy = Float(g.cy), iris = Float(g.iris)
+        gatherGrid.withUnsafeMutableBufferPointer { grid in
+            grid.update(repeating: .zero)
+            g.from.withUnsafeBufferPointer { from in
+            g.angle.withUnsafeBufferPointer { angle in
+            g.arrive.withUnsafeBufferPointer { arrive in
+            g.wind.withUnsafeBufferPointer { wind in
+            g.cold.withUnsafeBufferPointer { cold in
+                for i in 0..<from.count {
+                    for tail in 0..<6 {
+                        let s = min(1, max(0, tf - Float(tail) * 0.02) / arrive[i])
+                        if s >= 1 { break }
+                        let r = max(0.4, from[i] * powf(1 - s, 1.7))
+                        let a = angle[i] + tf * 2.4 + wind[i] * logf(from[i] / r)
+                        let colour = cold[i] ? cyan : Effects.irisColour(r / iris)
+                        let alpha = (235 * swell * (1 - Float(tail) * 0.15)).rounded()
+                        let px = Int((gcx + cosf(a) * r).rounded()), py = Int((gcy + sinf(a) * r).rounded())
+                        if px < 0 || py < 0 || px >= g.cols || py >= g.rows { continue }
+                        let o = py * g.cols + px
+                        if Float(grid[o].w) >= alpha { continue }
+                        grid[o] = SIMD4<UInt8>(UInt8(colour.x), UInt8(colour.y), UInt8(colour.z), UInt8(alpha))
+                    }
                 }
-                if flashOn {
-                    let d = hypot(x - g.irisX, y - g.irisY)
-                    if d < fR {
-                        let q = d / fR
-                        add(cell, [255 + (189 - 255) * q, 240 + (128 - 240) * q, 250 + (255 - 250) * q], fk * 0.95 * (1 - q))
+            }}}}}
+            let flashOn = t > 0.7
+            let fk = Float((t - 0.7) / 0.3), fR = Float(g.irisR) * (0.3 + fk)
+            let ix = Float(g.irisX), iy = Float(g.irisY), cw = Float(cellW), ch = Float(cellH), gc = Float(g.cell)
+            let hot: SIMD3<Float> = [255, 240, 250], cool: SIMD3<Float> = [189, 128, 255]
+            for j in 0..<rows {
+                let y = (Float(j) + 0.5) * ch
+                let gy = Int(y / gc)
+                let dy = y - iy
+                for i in 0..<cols {
+                    let x = (Float(i) + 0.5) * cw
+                    let cell = j * cols + i
+                    let gx = Int(x / gc)
+                    if gx < g.cols && gy < g.rows {
+                        let v = grid[gy * g.cols + gx]
+                        if v.w > 0 { Effects.add(acc, cell, SIMD3<Float>(Float(v.x), Float(v.y), Float(v.z)), Float(v.w) / 255) }
+                    }
+                    if flashOn {
+                        let d = ((x - ix) * (x - ix) + dy * dy).squareRoot()
+                        if d < fR {
+                            let q = d / fR
+                            Effects.add(acc, cell, hot + (cool - hot) * q, fk * 0.95 * (1 - q))
+                        }
                     }
                 }
             }
